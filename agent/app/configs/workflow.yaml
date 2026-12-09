@@ -1,0 +1,24 @@
+workflow:
+  name: invoice_processing
+  version: "1"
+  max_decisions: 20
+  max_attempts: 2
+  deadline_seconds: 3600
+  steps:
+    - capability: invoice_extraction
+      required: true
+    - capability: invoice_translation
+      required: true
+      depends_on: [invoice_extraction]
+    - capability: invoice_structuring
+      required: true
+      depends_on: [invoice_translation]
+    - capability: business_validation
+      required: true
+      depends_on: [invoice_structuring]
+    - capability: audit_reporting
+      required: true
+      depends_on: [business_validation]
+    - capability: invoice_persistence
+      required: true
+      depends_on: [audit_reporting]

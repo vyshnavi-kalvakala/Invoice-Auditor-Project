@@ -1,0 +1,184 @@
+services:
+  postgres: 
+    image: postgres:16
+    container_name: invoice-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-invoice_auditor}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    networks:
+      - invoice_network
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.3
+    container_name: invoice-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c",  "exec 3<>/dev/tcp/localhost/6333"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    networks:
+      - invoice_network
+
+  redis:
+    image: redis:7
+    container_name: invoice-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+    networks:
+      - invoice_network
+
+  mock-erp:
+    build: 
+      context: ./mock-erp
+    container_name: invoice-mock-erp
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+    ports:
+      - "8001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - invoice_network
+
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    container_name: invoice-agent
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set}
+      QDRANT_URL: ${QDRANT_URL:?QDRANT_URL must be set}
+      MOCK_ERP_URL: ${MOCK_ERP_URL:?MOCK_ERP_URL must be set}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN must be set}
+      INCOMING_DIR: ${INCOMING_DIR:?INCOMING_DIR must be set}
+      PROCESSED_DIR: ${PROCESSED_DIR:-/app/data/processed}
+      REPORT_OUTPUT_DIR: ${REPORT_OUTPUT_DIR:-/app/data/reports}
+      MCP_ALLOWED_INVOICE_DIR: ${MCP_ALLOWED_INVOICE_DIR:-/app/data/incoming}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost,localhost:*,127.0.0.1,127.0.0.1:*,agent,agent:*}
+      A2A_ADVERTISED_HOST: ${A2A_ADVERTISED_HOST:-agent}
+      A2A_ADVERTISED_PORT: ${A2A_ADVERTISED_PORT:-8000}
+      A2A_ADVERTISED_PROTOCOL: ${A2A_ADVERTISED_PROTOCOL:-http}
+      A2A_EXTRACTOR_URL: ${A2A_EXTRACTOR_URL:-http://agent:8001/a2a/extractor}
+      A2A_TRANSLATOR_URL: ${A2A_TRANSLATOR_URL:-http://agent:8002/a2a/translator}
+      A2A_STRUCTURER_URL: ${A2A_STRUCTURER_URL:-http://agent:8003/a2a/structurer}
+      A2A_VALIDATOR_URL: ${A2A_VALIDATOR_URL:-http://agent:8004/a2a/validator}
+      A2A_REPORTER_URL: ${A2A_REPORTER_URL:-http://agent:8005/a2a/reporter}
+      A2A_HUMAN_AUDIT_URL: ${A2A_HUMAN_AUDIT_URL:-http://agent:8006/a2a/human-audit}
+      A2A_RAG_URL: ${A2A_RAG_URL:-http://agent:8007/a2a/rag}
+      MCP_EXTRACTOR_URL: ${MCP_EXTRACTOR_URL:-http://agent:8001/mcp/extractor/}
+      MCP_TRANSLATOR_URL: ${MCP_TRANSLATOR_URL:-http://agent:8002/mcp/translator/}
+      MCP_STRUCTURER_URL: ${MCP_STRUCTURER_URL:-http://agent:8003/mcp/structurer/}
+      MCP_VALIDATOR_URL: ${MCP_VALIDATOR_URL:-http://agent:8004/mcp/validator/}
+      MCP_REPORTER_URL: ${MCP_REPORTER_URL:-http://agent:8005/mcp/reporter/}
+      MCP_HUMAN_AUDIT_URL: ${MCP_HUMAN_AUDIT_URL:-http://agent:8006/mcp/human-audit/}
+      MCP_RAG_URL: ${MCP_RAG_URL:-http://agent:8007/mcp/rag/}
+      A2A_ORCHESTRATOR_URL: ${A2A_ORCHESTRATOR_URL:-http://agent:8000/a2a/orchestrator}
+      A2A_AGENT_REGISTRY_JSON: ${A2A_AGENT_REGISTRY_JSON:-}
+      INVOICE_WORKFLOW_PATH: ${INVOICE_WORKFLOW_PATH:-}
+      ADK_AGENT_MODEL: ${ADK_AGENT_MODEL:-bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0}
+      A2A_TIMEOUT_SECONDS: ${A2A_TIMEOUT_SECONDS:-60}
+      A2A_MAX_ATTEMPTS: ${A2A_MAX_ATTEMPTS:-3}
+      A2A_RETRY_SECONDS: ${A2A_RETRY_SECONDS:-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID must be set}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY must be set}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      MONITOR_MAX_WORKERS: ${MONITOR_MAX_WORKERS:?MONITOR_MAX_WORKERS  must be set}
+      PAIR_TIMEOUT_SECONDS: ${PAIR_TIMEOUT_SECONDS:?PAIR_TIMEOUT_SECONDS must be set}
+      TESSERACT_LANGUAGES: ${TESSERACT_LANGUAGES:-eng+deu+spa}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      STARTUP_MAX_ATTEMPTS: ${STARTUP_MAX_ATTEMPTS:-10}
+      STARTUP_RETRY_SECONDS: ${STARTUP_RETRY_SECONDS:-2}
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-erp:
+        condition: service_healthy
+    networks:
+      - invoice_network
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health/ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  streamlit-ui:
+    build:
+      context: ./streamlit-ui
+      dockerfile: Dockerfile
+    container_name: invoice-streamlit
+    environment:
+      AGENT_API_URL: ${AGENT_API_URL:-http://agent:8000}
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+    depends_on:
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=2)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - invoice_network
+
+volumes:
+  postgres_data:
+  qdrant_data:
+
+networks:
+  invoice_network:
+    driver: bridge

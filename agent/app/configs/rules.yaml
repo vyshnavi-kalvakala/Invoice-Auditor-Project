@@ -1,0 +1,100 @@
+
+# =============================================================
+# AI Invoice Auditor – Validation Rules Configuration
+# =============================================================
+
+# 1. Required invoice fields
+required_fields:
+  header:
+    - invoice_no
+    - invoice_date
+    - vendor_name
+    - po_number
+    - currency
+    - subtotal
+    - tax_amount
+    - total_amount
+
+  line_item:
+    - item_code
+    - description
+    - qty
+    - unit_price
+    - total
+
+# 2. Field data types
+data_types:
+  invoice_no: str
+  invoice_date: date
+  vendor_name: str
+  po_number: str
+  currency: str
+  subtotal: decimal
+  tax_amount: decimal
+  total_amount: decimal
+  qty: decimal
+  unit_price: decimal
+  total: decimal
+
+# 3. Business validation thresholds
+tolerances:
+  # Compare invoice subtotal with PO total_amount.
+  subtotal_difference_percent: 0
+
+  # Compare invoice unit prices with PO unit prices.
+  price_difference_percent: 5
+
+  # Quantities must match exactly.
+  quantity_difference_percent: 0
+
+  # Compare invoice tax with GST calculated from PO SKU rates.
+  tax_difference_percent: 2
+
+  # Compare invoice grand total with PO subtotal + GST.
+  total_difference_percent: 0
+
+  # Permitted absolute monetary rounding difference.
+  rounding_tolerance: 0.02
+
+# 4. Currency validation
+accepted_currencies:
+  - USD
+  - EUR
+  - INR
+  - GBP
+
+currency_symbol_map:
+  "$": USD
+  "€": EUR
+  "₹": INR
+  "£": GBP
+
+# 5. Validation policies
+validation_policies:
+  missing_field_action: flag
+  total_mismatch_action: manual_review
+  invalid_currency_action: reject
+  vendor_match_field: vendor_name
+
+  # PO total_amount represents the pre-tax subtotal.
+  po_total_is_subtotal: true
+
+  # GST is calculated separately for each PO line:
+  # qty * unit_price * sku.gst_rate / 100
+  calculate_tax_per_line: true
+
+  # Do not approve invoices with unresolved discrepancies.
+  auto_approve_confidence_threshold: 0.95
+
+# 6. Reporting parameters
+reporting:
+  include_translation_confidence: true
+  include_discrepancy_summary: true
+  report_format: HTML
+  output_dir: ./outputs/reports
+
+# 7. Logging and audit settings
+logging:
+  enable_audit_log: true
+  log_file: ./logs/invoice_auditor.log
+  log_level: INFO
